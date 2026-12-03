@@ -21,7 +21,11 @@ pub enum Error {
         /// internal to a device. Equal updates report the first in signal order.
         ///
         /// This shows where the solver could not settle, which need not be the cause of the
-        /// failure. It is not the equation with the largest scaled residual: that ratio
+        /// failure. Damping is shared by every unknown, so a healthy node that still has a
+        /// very long way to travel, such as a supply of many kilovolts beside the stuck
+        /// node, can have the largest update and be named instead.
+        ///
+        /// It is not the equation with the largest scaled residual: that ratio
         /// saturates for any unbalanced equation, including healthy ones that damping has
         /// not yet let converge.
         signal: String,

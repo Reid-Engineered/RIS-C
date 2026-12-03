@@ -488,13 +488,8 @@ impl Simulator {
             let dx = self.circuit.0.pattern.solve(&jac, &rhs)?;
             // The largest voltage update limits the damping applied to every unknown below,
             // and names the node to report if this solve does not converge.
-            let mut maxdv = 0.0_f64;
-            for (k, v) in dx[..self.circuit.0.nvolt].iter().enumerate() {
-                if v.abs() > maxdv {
-                    maxdv = v.abs();
-                    unsettled = k;
-                }
-            }
+            let (largest, maxdv) = largest_update(&dx[..self.circuit.0.nvolt]);
+            unsettled = largest;
             let update = dx
                 .iter()
                 .enumerate()
@@ -1087,9 +1082,29 @@ impl Simulator {
         Ok(())
     }
 }
+
+/// Index and magnitude of the largest voltage update. The first of equal magnitudes wins,
+/// so the index is 0 when nothing moved.
+fn largest_update(dv: &[f64]) -> (usize, f64) {
+    dv.iter().enumerate().fold(
+        (0, 0.0),
+        |best, (k, v)| {
+            if v.abs() > best.1 { (k, v.abs()) } else { best }
+        },
+    )
+}
+
 #[cfg(test)]
 mod reliability_tests {
     use super::*;
+
+    #[test]
+    fn largest_update_takes_the_first_of_equal_magnitudes() {
+        assert_eq!(largest_update(&[1.0, -3.0, 3.0, 2.0]), (1, 3.0));
+        // Nothing moved: the first signal, not one left over from an earlier iteration.
+        assert_eq!(largest_update(&[0.0, -0.0, 0.0]), (0, 0.0));
+        assert_eq!(largest_update(&[]), (0, 0.0));
+    }
 
     fn diode_bias(supply: f64, iterations: usize) -> Simulator {
         let mut b = CircuitBuilder::new();
