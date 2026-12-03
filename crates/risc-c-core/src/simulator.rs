@@ -472,6 +472,7 @@ impl Simulator {
     fn newton(&mut self, start: &[f64], p: &Problem<'_>) -> Result<(Vec<f64>, Evaluation, bool)> {
         let mut x = start.to_vec();
         let mut last = f64::INFINITY;
+        let mut unsettled = 0;
         let switches_present = self.circuit.0.has_switches;
         let nonlinear = self.circuit.0.has_nonlinear;
         for _ in 0..self.options.max_iterations {
@@ -485,6 +486,10 @@ impl Simulator {
             let rhs: Vec<_> = f.iter().map(|v| -v).collect();
             self.stats.factorizations += 1;
             let dx = self.circuit.0.pattern.solve(&jac, &rhs)?;
+            // The largest voltage update limits the damping applied to every unknown below,
+            // and names the node to report if this solve does not converge.
+            let (largest, maxdv) = largest_update(&dx[..self.circuit.0.nvolt]);
+            unsettled = largest;
             let update = dx
                 .iter()
                 .enumerate()
@@ -518,10 +523,6 @@ impl Simulator {
                 return Ok((x, e, p.dynamic.is_some() && requested_norm > 1.0));
             }
             // Dampen voltage updates, then backtrack on the actual nonlinear residual.
-            let maxdv = dx[..self.circuit.0.nvolt]
-                .iter()
-                .map(|v| v.abs())
-                .fold(0.0_f64, f64::max);
             let mut alpha = if nonlinear {
                 (0.5 / maxdv).min(1.0)
             } else {
@@ -592,6 +593,7 @@ impl Simulator {
         Err(Error::Convergence {
             iterations: self.options.max_iterations,
             residual: last,
+            signal: self.circuit.0.names[unsettled].clone(),
         })
     }
     pub fn dc_sweep(
@@ -1080,9 +1082,29 @@ impl Simulator {
         Ok(())
     }
 }
+
+/// Index and magnitude of the largest voltage update. The first of equal magnitudes wins,
+/// so the index is 0 when nothing moved.
+fn largest_update(dv: &[f64]) -> (usize, f64) {
+    dv.iter().enumerate().fold(
+        (0, 0.0),
+        |best, (k, v)| {
+            if v.abs() > best.1 { (k, v.abs()) } else { best }
+        },
+    )
+}
+
 #[cfg(test)]
 mod reliability_tests {
     use super::*;
+
+    #[test]
+    fn largest_update_takes_the_first_of_equal_magnitudes() {
+        assert_eq!(largest_update(&[1.0, -3.0, 3.0, 2.0]), (1, 3.0));
+        // Nothing moved: the first signal, not one left over from an earlier iteration.
+        assert_eq!(largest_update(&[0.0, -0.0, 0.0]), (0, 0.0));
+        assert_eq!(largest_update(&[]), (0, 0.0));
+    }
 
     fn diode_bias(supply: f64, iterations: usize) -> Simulator {
         let mut b = CircuitBuilder::new();

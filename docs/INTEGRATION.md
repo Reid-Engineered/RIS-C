@@ -134,6 +134,10 @@ Celsius. Netlist suffixes follow SPICE: `M` is milli and `MEG` is mega. Use
 or the zero-based index and kind of a failed analysis. Its analysis `source` is
 the underlying core `Error`, including `Singular`, `Convergence`, `TimeStep`,
 and `NonFinite`. Display it for users and match variants for application logic.
+`Convergence::signal` names the node voltage the solver could not settle, as in
+`CompiledCircuit::signals`. Treat it as a place to start looking, not a proven cause:
+a healthy node with a very large voltage still to travel (a supply of many kilovolts, for
+instance) can be named in place of the one that is stuck.
 An empty analysis list yields `RunError::NoAnalyses`.
 
 Choose `TransientOptions::max_step` to resolve your fastest relevant dynamics,
