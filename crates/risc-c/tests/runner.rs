@@ -115,3 +115,63 @@ fn files_resolve_includes_relative_to_the_deck() {
     assert!(matches!(run_str(deck), Err(RunError::Parse(_))));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// Healthy sources, resistors and a diode that share nothing with node `x` but ground.
+const HEALTHY: [&str; 5] = [
+    "V9 sup 0 12",
+    "R9 sup mid 10k",
+    "R8 mid 0 10k",
+    "D9 sup dl DM",
+    "R7 dl 0 1k",
+];
+
+/// Node `x` has no operating point: 1 A is drawn from a diode-connected NPN in parallel
+/// with a -1 mS conductance, whose combined current never gets that low.
+const STUCK: [&str; 3] = ["I1 x 0 1", "Q1 x x 0 QM", "G1 0 x x 0 1m"];
+
+fn convergence_signal(elements: &[&str], npn: &str) -> String {
+    let deck = format!(
+        "No operating point\n{}\n.model QM {npn}\n.model DM D(IS=2.52e-9 N=1.752 RS=0.568)\n.op\n.end",
+        elements.join("\n")
+    );
+    let error = run_str(&deck).unwrap_err();
+    let message = error.to_string();
+    let RunError::Analysis {
+        source: Error::Convergence { signal, .. },
+        ..
+    } = error
+    else {
+        panic!("expected non-convergence, got {message}")
+    };
+    assert!(message.contains(&signal), "{message}");
+    signal
+}
+
+#[test]
+fn non_convergence_names_the_unsettled_node_not_a_healthy_one() {
+    let npn = "NPN(IS=1e-14 BF=200)";
+    assert_eq!(convergence_signal(&STUCK, npn), "v(x)");
+    // The healthy equations are still unbalanced when the solve gives up, because damping
+    // follows the stuck node. They must not be reported, wherever they sit in the deck.
+    let healthy_first = [&HEALTHY[..], &STUCK[..]].concat();
+    let healthy_last = [&STUCK[..], &HEALTHY[..]].concat();
+    let mut reversed = healthy_first.clone();
+    reversed.reverse();
+    for elements in [healthy_first, healthy_last, reversed] {
+        assert_eq!(convergence_signal(&elements, npn), "v(x)", "{elements:?}");
+    }
+}
+
+#[test]
+fn non_convergence_behind_series_resistance_names_the_stuck_device_node() {
+    let signal = convergence_signal(
+        &[&HEALTHY[..], &STUCK[..]].concat(),
+        "NPN(IS=1e-14 BF=200 VAF=100 IKF=0.2 BR=5 RB=10 RC=1 RE=0.5)",
+    );
+    // Series resistances put internal nodes between `x` and the junctions. They move
+    // together with `x`, so any of them identifies the same device.
+    assert!(
+        signal == "v(x)" || signal.starts_with("v(q1#"),
+        "reported {signal}"
+    );
+}

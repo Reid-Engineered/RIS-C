@@ -472,6 +472,7 @@ impl Simulator {
     fn newton(&mut self, start: &[f64], p: &Problem<'_>) -> Result<(Vec<f64>, Evaluation, bool)> {
         let mut x = start.to_vec();
         let mut last = f64::INFINITY;
+        let mut unsettled = 0;
         let switches_present = self.circuit.0.has_switches;
         let nonlinear = self.circuit.0.has_nonlinear;
         for _ in 0..self.options.max_iterations {
@@ -485,6 +486,15 @@ impl Simulator {
             let rhs: Vec<_> = f.iter().map(|v| -v).collect();
             self.stats.factorizations += 1;
             let dx = self.circuit.0.pattern.solve(&jac, &rhs)?;
+            // The largest voltage update limits the damping applied to every unknown below,
+            // and names the node to report if this solve does not converge.
+            let mut maxdv = 0.0_f64;
+            for (k, v) in dx[..self.circuit.0.nvolt].iter().enumerate() {
+                if v.abs() > maxdv {
+                    maxdv = v.abs();
+                    unsettled = k;
+                }
+            }
             let update = dx
                 .iter()
                 .enumerate()
@@ -518,10 +528,6 @@ impl Simulator {
                 return Ok((x, e, p.dynamic.is_some() && requested_norm > 1.0));
             }
             // Dampen voltage updates, then backtrack on the actual nonlinear residual.
-            let maxdv = dx[..self.circuit.0.nvolt]
-                .iter()
-                .map(|v| v.abs())
-                .fold(0.0_f64, f64::max);
             let mut alpha = if nonlinear {
                 (0.5 / maxdv).min(1.0)
             } else {
@@ -592,6 +598,7 @@ impl Simulator {
         Err(Error::Convergence {
             iterations: self.options.max_iterations,
             residual: last,
+            signal: self.circuit.0.names[unsettled].clone(),
         })
     }
     pub fn dc_sweep(
